@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Life Compass 个人中心</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="page">
+    <div class="nav">
+      <div class="logo">个人中心</div>
+      <div class="toolbar">
+        <button class="user-btn secondary" onclick="location.href='index.html'">回到首页</button>
+        <button class="user-btn" id="logoutBtn">退出登录</button>
+      </div>
+    </div>
+
+    <div id="msg"></div>
+
+    <div class="card" style="margin-top:14px;">
+      <h3 id="userName">用户信息</h3>
+      <div class="line">用户ID: <span id="uid">-</span></div>
+      <div class="line">评论数: <span id="reviewCount">-</span></div>
+      <div class="line">粉丝: <span id="fans">-</span> | elite: <span id="elite">-</span></div>
+      <div class="line">加入时间: <span id="joinTime">-</span></div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" data-panel="couponPanel">我的领券</button>
+      <button class="tab" data-panel="orderPanel">我的订单(本地)</button>
+      <button class="tab" data-panel="commentPanel">我的评论(本地)</button>
+    </div>
+
+    <div id="couponPanel" class="panel active"></div>
+    <div id="orderPanel" class="panel"></div>
+    <div id="commentPanel" class="panel"></div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    (function () {
+      const token = LifeCompass.getToken();
+      const role = LifeCompass.getRole();
+      const user = LifeCompass.getUser();
+      if (!token || role !== "user" || !user || !user.userId) {
+        location.href = "login.html";
+        return;
+      }
+
+      const msgEl = document.getElementById("msg");
+
+      function showMsg(text, ok) {
+        if (!text) {
+          msgEl.innerHTML = "";
+          return;
+        }
+        msgEl.innerHTML = "<div class='notice " + (ok ? "ok" : "error") + "'>" + text + "</div>";
+      }
+
+      function renderProfile(data) {
+        const u = data || user;
+        document.getElementById("userName").textContent = u.name || "未命名用户";
+        document.getElementById("uid").textContent = u.userId || u.user_id || "-";
+        document.getElementById("reviewCount").textContent = u.reviewCount == null ? "0" : u.reviewCount;
+        document.getElementById("fans").textContent = u.fans == null ? "0" : u.fans;
+        document.getElementById("elite").textContent = u.elite == null ? "0" : u.elite;
+        document.getElementById("joinTime").textContent = u.yelpingSince || "-";
+      }
+
+      async function fetchProfile() {
+        try {
+          const res = await LifeCompass.request("/user/getInfo");
+          const data = LifeCompass.unwrap(res);
+          if (data) {
+            localStorage.setItem(LifeCompass.STORAGE.user, JSON.stringify(data));
+            renderProfile(data);
+          } else {
+            renderProfile(user);
+          }
+        } catch (e) {
+          renderProfile(user);
+          showMsg("用户信息刷新失败: " + (e.message || ""), false);
+        }
+      }
+
+      async function fetchCoupons() {
+        const panel = document.getElementById("couponPanel");
+        panel.innerHTML = "<div class='card'><p class='muted'>加载中...</p></div>";
+        try {
+          const res = await LifeCompass.request("/user/coupons");
+          const list = LifeCompass.unwrap(res) || [];
+          if (!list.length) {
+            panel.innerHTML = "<div class='card'><p class='muted'>暂无优惠券</p></div>";
+            return;
+          }
+          panel.innerHTML = "";
+          list.forEach(function (it) {
+            const used = !!it.status;
+            const el = document.createElement("div");
+            el.className = "coupon";
+            el.innerHTML = ""
+              + "<div>"
+              + "  <div class='coupon-title'>" + (it.name || "优惠券") + "</div>"
+              + "  <div class='coupon-sub'>满" + (it.thresholdAmount || 0) + "减" + (it.discountAmount || 0) + "</div>"
+              + "  <div class='coupon-sub'>有效期: " + (it.validFrom || "-") + " ~ " + (it.validTo || "-") + "</div>"
+              + "</div>"
+              + "<span class='pill' style='background:" + (used ? "#ead8d6" : "#d9eadf") + ";'>" + (used ? "已使用" : "未使用") + "</span>";
+            panel.appendChild(el);
+          });
+        } catch (e) {
+          panel.innerHTML = "<div class='card'><p class='muted'>加载失败</p></div>";
+          showMsg(e.message || "加载优惠券失败", false);
+        }
+      }
+
+      function renderOrders() {
+        const panel = document.getElementById("orderPanel");
+        const list = LifeCompass.getLocalHistory(LifeCompass.STORAGE.localOrders);
+        if (!list.length) {
+          panel.innerHTML = "<div class='card'><p class='muted'>暂无本地订单记录</p></div>";
+          return;
+        }
+        panel.innerHTML = "";
+        list.forEach(function (it) {
+          const el = document.createElement("div");
+          el.className = "card";
+          el.innerHTML = ""
+            + "<h3>订单 " + (it.orderId || "-") + "</h3>"
+            + "<div class='line'>店铺ID: " + (it.bizId || "-") + "</div>"
+            + "<div class='line'>总额: " + (it.amount || "-") + " | 实付: " + (it.amountPaid || "-") + "</div>"
+            + "<div class='meta' style='margin-top:8px;'>" + (it.time || "") + "</div>";
+          panel.appendChild(el);
+        });
+      }
+
+      function renderComments() {
+        const panel = document.getElementById("commentPanel");
+        const list = LifeCompass.getLocalHistory(LifeCompass.STORAGE.localComments);
+        if (!list.length) {
+          panel.innerHTML = "<div class='card'><p class='muted'>暂无本地评论记录</p></div>";
+          return;
+        }
+        panel.innerHTML = "";
+        list.forEach(function (it) {
+          const el = document.createElement("div");
+          el.className = "card";
+          el.innerHTML = ""
+            + "<div class='line'>店铺ID: " + (it.bizId || "-") + "</div>"
+            + "<div class='line'>评分: " + (it.score || "-") + "</div>"
+            + "<div style='margin-top:8px;'>" + (it.content || "") + "</div>"
+            + "<div class='meta' style='margin-top:8px;'>" + (it.time || "") + "</div>";
+          panel.appendChild(el);
+        });
+      }
+
+      Array.from(document.querySelectorAll(".tab")).forEach(function (tab) {
+        tab.addEventListener("click", function () {
+          document.querySelectorAll(".tab").forEach(function (t) { t.classList.remove("active"); });
+          tab.classList.add("active");
+          const panelId = tab.dataset.panel;
+          document.querySelectorAll(".panel").forEach(function (p) { p.classList.remove("active"); });
+          document.getElementById(panelId).classList.add("active");
+        });
+      });
+
+      document.getElementById("logoutBtn").addEventListener("click", function () {
+        LifeCompass.clearSession();
+        location.href = "login.html";
+      });
+
+      fetchProfile();
+      fetchCoupons();
+      renderOrders();
+      renderComments();
+    })();
+  </script>
+</body>
+</html>

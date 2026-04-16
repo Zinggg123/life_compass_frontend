@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Life Compass 店铺详情</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="page">
+    <div class="nav">
+      <div class="logo">店铺详情</div>
+      <div class="toolbar">
+        <button class="user-btn secondary" onclick="location.href='index.html'">返回首页</button>
+        <button class="user-btn" onclick="location.href='user.html'">个人中心</button>
+      </div>
+    </div>
+
+    <div id="alertBox"></div>
+
+    <div class="card" style="margin-top:14px;">
+      <h3 id="shopName">店铺</h3>
+      <div class="line">店铺ID: <span id="bizIdText">-</span></div>
+      <div class="line">分类: <span id="catText">-</span></div>
+      <div class="line">评分: <span id="scoreText">-</span> | 评论: <span id="reviewText">-</span></div>
+    </div>
+
+    <div class="section-title">店铺优惠券</div>
+    <div id="couponList"></div>
+
+    <div class="section-title">下单</div>
+    <div class="card grid">
+      <div class="two-col">
+        <input id="amount" type="number" placeholder="订单总金额，如 100">
+        <input id="amountPaid" type="number" placeholder="实付金额，如 90">
+      </div>
+      <select id="couponSelect">
+        <option value="">不使用优惠券</option>
+      </select>
+      <button class="btn accent" id="orderBtn">提交订单</button>
+    </div>
+
+    <div class="section-title">发表评论</div>
+    <div class="card grid">
+      <div class="two-col">
+        <select id="score">
+          <option value="5">5 分</option>
+          <option value="4">4 分</option>
+          <option value="3">3 分</option>
+          <option value="2">2 分</option>
+          <option value="1">1 分</option>
+        </select>
+        <button class="btn" id="commentBtn">提交评论</button>
+      </div>
+      <textarea id="commentContent" rows="3" placeholder="请输入你的评价"></textarea>
+    </div>
+
+    <div class="section-title">本地评论记录</div>
+    <div id="commentList"></div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    (function () {
+      const token = LifeCompass.getToken();
+      const role = LifeCompass.getRole();
+      const user = LifeCompass.getUser();
+      if (!token || role !== "user" || !user || !user.userId) {
+        location.href = "login.html";
+        return;
+      }
+
+      const userId = user.userId || user.user_id || "";
+
+      const query = new URLSearchParams(location.search);
+      const bizId = query.get("bizId") || query.get("biz_id") || "";
+      const cacheBiz = LifeCompass.getBizCacheById(bizId);
+      const shop = {
+        bizId: bizId,
+        biz_id: bizId,
+        name: query.get("name") || (cacheBiz && cacheBiz.name) || "未命名店铺",
+        categories: query.get("categories") || (cacheBiz && cacheBiz.categories) || "暂无",
+        score: query.get("score") || (cacheBiz && cacheBiz.score) || "暂无",
+        reviewCount: query.get("reviewCount") || (cacheBiz && cacheBiz.reviewCount) || "0"
+      };
+
+      const alertBox = document.getElementById("alertBox");
+      const couponListEl = document.getElementById("couponList");
+      const couponSelectEl = document.getElementById("couponSelect");
+      const commentListEl = document.getElementById("commentList");
+      let coupons = [];
+
+      if (!shop.bizId) {
+        location.href = "index.html";
+        return;
+      }
+
+      function showAlert(text, ok) {
+        if (!text) {
+          alertBox.innerHTML = "";
+          return;
+        }
+        alertBox.innerHTML = "<div class='notice " + (ok ? "ok" : "error") + "'>" + text + "</div>";
+      }
+
+      function fillShop() {
+        document.getElementById("shopName").textContent = shop.name;
+        document.getElementById("bizIdText").textContent = shop.bizId;
+        document.getElementById("catText").textContent = shop.categories;
+        document.getElementById("scoreText").textContent = shop.score;
+        document.getElementById("reviewText").textContent = shop.reviewCount;
+      }
+
+      function loadLocalComments() {
+        const list = LifeCompass.getLocalHistory(LifeCompass.STORAGE.localComments)
+          .filter(function (it) { return (it.bizId || it.biz_id) === shop.bizId; });
+        if (!list.length) {
+          commentListEl.innerHTML = "<div class='card'><p class='muted'>还没有本地评论记录</p></div>";
+          return;
+        }
+        commentListEl.innerHTML = "";
+        list.forEach(function (it) {
+          const el = document.createElement("div");
+          el.className = "card";
+          el.innerHTML = "<div class='line'>评分: " + it.score + " 分</div>"
+            + "<div style='margin-top:8px;'>" + (it.content || "") + "</div>"
+            + "<div class='meta' style='margin-top:8px;'>" + (it.time || "") + "</div>";
+          commentListEl.appendChild(el);
+        });
+      }
+
+      function renderCoupons() {
+        couponListEl.innerHTML = "";
+        couponSelectEl.innerHTML = "<option value=''>不使用优惠券</option>";
+        if (!coupons.length) {
+          couponListEl.innerHTML = "<div class='card'><p class='muted'>暂无可领取优惠券</p></div>";
+          return;
+        }
+
+        coupons.forEach(function (it) {
+          const c = document.createElement("div");
+          c.className = "coupon";
+          c.innerHTML = ""
+            + "<div>"
+            + "  <div class='coupon-title'>" + (it.name || "优惠券") + "</div>"
+            + "  <div class='coupon-sub'>满" + (it.thresholdAmount || 0) + "减" + (it.discountAmount || 0) + "</div>"
+            + "  <div class='coupon-sub'>余量: " + (it.availableQuantity == null ? "-" : it.availableQuantity) + "</div>"
+            + "</div>"
+            + "<button class='btn'>立即领取</button>";
+
+          c.querySelector("button").addEventListener("click", async function () {
+            try {
+              const res = await LifeCompass.request("/coupon/grab/" + encodeURIComponent(it.couponId), { method: "POST" });
+              LifeCompass.unwrap(res);
+              showAlert("领券成功", true);
+            } catch (e) {
+              showAlert(e.message || "领券失败", false);
+            }
+          });
+          couponListEl.appendChild(c);
+
+          const op = document.createElement("option");
+          op.value = it.couponId;
+          op.textContent = (it.name || "优惠券") + " (满" + (it.thresholdAmount || 0) + "减" + (it.discountAmount || 0) + ")";
+          couponSelectEl.appendChild(op);
+        });
+      }
+
+      async function fetchCoupons() {
+        try {
+          const result = await LifeCompass.request("/business/getCoupons", {
+            form: { bizId: shop.bizId }
+          });
+          coupons = LifeCompass.unwrap(result) || [];
+          renderCoupons();
+        } catch (e) {
+          coupons = [];
+          renderCoupons();
+          showAlert(e.message || "加载优惠券失败", false);
+        }
+      }
+
+      document.getElementById("orderBtn").addEventListener("click", async function () {
+        const amount = Number(document.getElementById("amount").value);
+        const amountPaid = Number(document.getElementById("amountPaid").value);
+        const couponId = couponSelectEl.value;
+
+        if (!amount || !amountPaid) {
+          showAlert("请填写正确的金额", false);
+          return;
+        }
+
+        const form = {
+          userId: userId,
+          amount: String(amount),
+          amountPaid: String(amountPaid),
+          bizId: shop.bizId
+        };
+        if (couponId) form.couponId = couponId;
+
+        try {
+          const result = await LifeCompass.request("/order/create", { form: form });
+          const order = LifeCompass.unwrap(result);
+          LifeCompass.pushLocalHistory(LifeCompass.STORAGE.localOrders, {
+            bizId: shop.bizId,
+            couponId: shop.couponId,
+            orderId: order && order.orderId,
+            amount: amount,
+            amountPaid: amountPaid,
+            time: new Date().toLocaleString()
+          }, 30);
+          showAlert("下单成功", true);
+        } catch (e) {
+          showAlert(e.message || "下单失败", false);
+        }
+      });
+
+      document.getElementById("commentBtn").addEventListener("click", async function () {
+        const score = document.getElementById("score").value;
+        const content = document.getElementById("commentContent").value.trim();
+        if (!content) {
+          showAlert("评论内容不能为空", false);
+          return;
+        }
+
+        try {
+          const result = await LifeCompass.request("/comment/add", {
+            form: {
+              userId: userId,
+              bizId: shop.bizId,
+              score: score,
+              content: content
+            }
+          });
+          LifeCompass.unwrap(result);
+
+          LifeCompass.pushLocalHistory(LifeCompass.STORAGE.localComments, {
+            bizId: shop.bizId,
+            biz_id: shop.bizId,
+            score: score,
+            content: content,
+            time: new Date().toLocaleString()
+          }, 40);
+
+          document.getElementById("commentContent").value = "";
+          showAlert("评论成功", true);
+          loadLocalComments();
+        } catch (e) {
+          showAlert(e.message || "评论失败", false);
+        }
+      });
+
+      fillShop();
+      fetchCoupons();
+      loadLocalComments();
+    })();
+  </script>
+</body>
+</html>

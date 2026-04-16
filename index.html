@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Life Compass 推荐</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="page">
+    <div class="nav">
+      <div class="logo">Life Compass 推荐</div>
+      <div class="toolbar">
+        <button class="user-btn secondary" id="managerBtn" style="display:none;">商家后台</button>
+        <button class="user-btn secondary" id="centerBtn">个人中心</button>
+        <button class="user-btn" id="logoutBtn">退出</button>
+      </div>
+    </div>
+
+    <div id="alertBox"></div>
+
+    <div class="search">
+      <input id="keyword" type="text" placeholder="搜索店铺名或分类，例如: 奶茶">
+      <button class="btn secondary" id="searchBtn">筛选</button>
+    </div>
+
+    <div class="section-title">为你推荐</div>
+    <p class="muted">推荐接口: /recommend，每页 10 条。</p>
+
+    <div id="cards" class="grid cards"></div>
+
+    <div class="footer">
+      <button class="btn secondary" id="prevBtn">上一页</button>
+      <button class="btn" id="nextBtn">下一页</button>
+    </div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    (function () {
+      const role = LifeCompass.getRole();
+      const token = LifeCompass.getToken();
+      const user = LifeCompass.getUser();
+
+      if (!token) {
+        console.log("未登录，跳转到登录页");
+        // return;
+        location.href = "login.html";
+        return;
+      }
+
+      if (role !== "user") {
+        console.log("非用户角色，跳转到登录页");
+        // return;
+
+        location.href = role === "merchant" ? "manager.html" : "login.html";
+        return;
+      }
+
+      if (!user || !user.userId) {
+        console.log("用户信息不完整，跳转到登录页");
+        // return;
+
+        location.href = "login.html";
+        return;
+      }
+
+      const cardsEl = document.getElementById("cards");
+      const alertBox = document.getElementById("alertBox");
+      const keywordEl = document.getElementById("keyword");
+      const managerBtn = document.getElementById("managerBtn");
+      let currentPage = 0;
+      let rawList = [];
+
+      function showAlert(text, ok) {
+        if (!text) {
+          alertBox.innerHTML = "";
+          return;
+        }
+        alertBox.innerHTML = "<div class='notice " + (ok ? "ok" : "error") + "'>" + text + "</div>";
+      }
+
+      function escapeHtml(text) {
+        return String(text || "").replace(/[&<>'\"]/g, function (s) {
+          return ({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;","\"":"&quot;"})[s];
+        });
+      }
+
+      function gotoDetail(item) {
+        const biz = LifeCompass.normalizeBiz(item) || {};
+        const q = new URLSearchParams({
+          bizId: biz.bizId || "",
+          name: biz.name || "",
+          categories: biz.categories || "",
+          score: biz.score == null ? "" : String(biz.score),
+          reviewCount: biz.reviewCount == null ? "" : String(biz.reviewCount)
+        }).toString();
+        location.href = "detail.html?" + q;
+      }
+
+      function render(list) {
+        cardsEl.innerHTML = "";
+        if (!list || list.length === 0) {
+          cardsEl.innerHTML = "<div class='card'><h3>暂无推荐</h3><p class='muted'>试试下一页，或稍后再试。</p></div>";
+          return;
+        }
+
+        list.forEach(function (item) {
+          const biz = LifeCompass.normalizeBiz(item) || {};
+          const card = document.createElement("div");
+          card.className = "card clickable-card";
+          card.tabIndex = 0;
+          card.setAttribute("role", "button");
+          card.innerHTML = ""
+            + "<h3>" + escapeHtml(biz.name || "未命名店铺") + "</h3>"
+            + "<div class='line'>分类: " + escapeHtml(biz.categories || "暂无") + "</div>"
+            + "<div class='line'>评分: " + escapeHtml(biz.score == null ? "暂无" : biz.score) + "</div>"
+            + "<div class='line'>评论数: " + escapeHtml(biz.reviewCount == null ? "0" : biz.reviewCount) + "</div>";
+          card.addEventListener("click", function () {
+            gotoDetail(biz);
+          });
+          card.addEventListener("keydown", function (e) {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              gotoDetail(biz);
+            }
+          });
+          cardsEl.appendChild(card);
+        });
+      }
+
+      function applyFilter() {
+        const kw = keywordEl.value.trim().toLowerCase();
+        if (!kw) {
+          render(rawList);
+          return;
+        }
+        const list = rawList.filter(function (item) {
+          const name = (item.name || "").toLowerCase();
+          const cat = (item.categories || "").toLowerCase();
+          return name.includes(kw) || cat.includes(kw);
+        });
+        render(list);
+      }
+
+      async function loadPage(pageId) {
+        try {
+          showAlert("加载第 " + (pageId + 1) + " 页推荐中...", true);
+          const result = await LifeCompass.request("/recommend", {
+            json: { page_id: pageId }
+          });
+          rawList = LifeCompass.unwrap(result) || [];
+          LifeCompass.saveBizCache(rawList);
+          render(rawList);
+          currentPage = pageId;
+          showAlert("第 " + (pageId + 1) + " 页加载完成", true);
+        } catch (e) {
+          showAlert(e.message || "加载推荐失败", false);
+          render([]);
+        }
+      }
+
+      document.getElementById("searchBtn").addEventListener("click", applyFilter);
+      keywordEl.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") applyFilter();
+      });
+
+      document.getElementById("nextBtn").addEventListener("click", function () {
+        loadPage(currentPage + 1);
+      });
+
+      document.getElementById("prevBtn").addEventListener("click", function () {
+        if (currentPage <= 0) {
+          showAlert("已经是第一页", false);
+          return;
+        }
+        loadPage(currentPage - 1);
+      });
+
+      document.getElementById("centerBtn").addEventListener("click", function () {
+        location.href = "user.html";
+      });
+
+      document.getElementById("logoutBtn").addEventListener("click", function () {
+        LifeCompass.clearSession();
+        location.href = "login.html";
+      });
+
+      managerBtn.addEventListener("click", function () {
+        location.href = "manager.html";
+      });
+
+      loadPage(0);
+    })();
+  </script>
+</body>
+</html>
